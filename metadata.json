@@ -1,0 +1,6 @@
+{
+  "name": "PathFinder AI",
+  "description": "AI-powered career development platform with diagnostic onboarding, momentum audit, skill gap analysis, interactive learning roadmap, and a voice-enabled AI career mentor.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
