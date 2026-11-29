@@ -85,4 +85,4 @@ Due to the single-day hackathon build window, the following planned features wer
 3. **Advanced Predictive ML Career Modeling:** Training a dedicated machine learning model on historical hiring and skill-transition datasets to provide probabilistic job-placement forecasts and salary-band projections.
 4. **Automated Portfolio & Coding Sync:** Connecting GitHub and LeetCode APIs to automatically verify completed projects and update the student's readiness score in real time.
 
-   With time, I'll work more towards gaining knowledge about Agentic AI, and fine tune this model so that it becomes a dedicated career-counseling specialist.
+### ``` **With time, I'll work more towards gaining knowledge about Agentic AI, and fine tune this model so that it becomes a dedicated career-counseling specialist.** ```
