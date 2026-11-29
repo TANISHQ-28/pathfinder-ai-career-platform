@@ -36,6 +36,7 @@ Many students and fresh graduates struggle to decide which technology career pat
 ## Tech Stack & AI Tools Used (Transparent Disclosure)
 In accordance with hackathon guidelines encouraging transparency around third-party APIs and AI-assisted development ("vibe coding"):
 - **AI Prototyping & Code Generation:** Built using **Google AI Studio (Build Mode / Gemini 4 Neon)** for rapid full-stack scaffolding and iterative refinement, combined with custom product architecture, prompt engineering, and data science scoring logic.
+- **Data Science & Predictive Analytics:** Weighted **Career Readiness Scoring Algorithm** (Skill Overlap 50%, Hands-on Momentum 30%, Study Commitment 20%), **Time-to-Job-Ready Timeline Projection Model**, and interactive **What-If Weekly Hours Simulation** built in TypeScript.
 - **AI & Multimodal Inference:** **Google Gemini API (`gemini-3.8-flash`)** for resume parsing, momentum diagnosis, structured JSON roadmap generation, and persona-driven mentoring.
 - **Frontend & UI:** React 18, TypeScript, Tailwind CSS, Vite, and Lucide React icons.
 - **Backend / Server:** Node.js / Express (`server.ts`) for API routing and environment handling.
