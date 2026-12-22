@@ -27,6 +27,25 @@ export default defineConfig(() => {
           }
         },
       },
+      // Vite 8 still calls transport.connect() inside /@vite/client even when
+      // server.hmr and server.ws are false. Skip that dead WebSocket attempt
+      // only when DISABLE_HMR=true so local HMR remains fully intact.
+      {
+        name: 'skip-disabled-hmr-websocket-connect',
+        apply: 'serve',
+        transform(code: string, id: string) {
+          if (
+            process.env.DISABLE_HMR === 'true' &&
+            id.includes('vite/dist/client/client.mjs')
+          ) {
+            return code.replace(
+              'transport.connect(createHMRHandler(handleMessage));',
+              '/* WebSocket disabled when DISABLE_HMR=true */'
+            );
+          }
+          return null;
+        },
+      },
     ],
     resolve: {
       alias: {
@@ -37,6 +56,8 @@ export default defineConfig(() => {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',
+      // In Vite 8, server.ws controls the WebSocket listener independently from server.hmr.
+      ws: process.env.DISABLE_HMR === 'true' ? (false as const) : undefined,
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
     },
