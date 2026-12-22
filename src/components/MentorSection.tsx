@@ -19,6 +19,7 @@ import type {
   PortfolioProject,
   RoadmapWeek,
 } from '../types';
+import { apiFetch } from '../lib/api';
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -192,12 +193,12 @@ function stripMarkdownForSpeech(text: string): string {
     .trim();
 }
 
-function renderInlineBold(text: string) {
+function renderInlineBold(text: string, isUser = false) {
   const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
   return parts.map((part, i) => {
     if (part.startsWith('**') && part.endsWith('**')) {
       return (
-        <strong key={i} className="font-semibold text-white">
+        <strong key={i} className={isUser ? 'font-semibold text-white' : 'font-semibold text-slate-900'}>
           {part.slice(2, -2)}
         </strong>
       );
@@ -206,7 +207,11 @@ function renderInlineBold(text: string) {
       return (
         <code
           key={i}
-          className="px-1.5 py-0.5 rounded bg-white/[0.08] font-mono text-xs text-blue-300"
+          className={
+            isUser
+              ? 'px-1.5 py-0.5 rounded bg-blue-500/40 font-mono text-xs text-white'
+              : 'px-1.5 py-0.5 rounded bg-slate-200/80 font-mono text-xs text-blue-700'
+          }
         >
           {part.slice(1, -1)}
         </code>
@@ -216,7 +221,7 @@ function renderInlineBold(text: string) {
   });
 }
 
-function renderFormattedMessage(text: string) {
+function renderFormattedMessage(text: string, isUser = false) {
   const paragraphs = text.split(/\n{2,}/);
   return (
     <div className="space-y-3">
@@ -227,12 +232,17 @@ function renderFormattedMessage(text: string) {
 
         if (isList) {
           return (
-            <ul key={idx} className="space-y-1.5 pl-4 list-disc marker:text-slate-500">
+            <ul
+              key={idx}
+              className={`space-y-1.5 pl-4 list-disc ${
+                isUser ? 'marker:text-blue-200' : 'marker:text-slate-400'
+              }`}
+            >
               {lines.map((line, lineIdx) => {
                 const cleaned = line.replace(/^(\s*[-*•]|\s*\d+\.)\s+/, '');
                 return (
                   <li key={lineIdx} className="text-sm leading-relaxed">
-                    {renderInlineBold(cleaned)}
+                    {renderInlineBold(cleaned, isUser)}
                   </li>
                 );
               })}
@@ -242,7 +252,7 @@ function renderFormattedMessage(text: string) {
 
         return (
           <p key={idx} className="text-sm leading-relaxed whitespace-pre-wrap">
-            {renderInlineBold(block)}
+            {renderInlineBold(block, isUser)}
           </p>
         );
       })}
@@ -458,9 +468,8 @@ export function MentorSection({
       let accumulatedText = '';
 
       try {
-        const response = await fetch('/api/mentor/chat', {
+        const response = await apiFetch('/api/mentor/chat', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             messages: nextHistory.map((m) => ({ role: m.role, content: m.content })),
             profile,
@@ -777,11 +786,11 @@ export function MentorSection({
   return (
     <div className="flex flex-col h-[calc(100vh-120px)] min-h-[600px] max-h-[880px] space-y-4">
       {/* Header + Voice Controls */}
-      <div className="flex flex-col gap-3.5 border-b border-white/[0.08] pb-4 shrink-0">
+      <div className="flex flex-col gap-3.5 border-b border-slate-200 pb-4 shrink-0">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-slate-400">
-              <span className="text-blue-400">04. Voice-Enabled AI Career Mentor</span>
+            <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-slate-500">
+              <span className="text-blue-600">04. Voice-Enabled AI Career Mentor</span>
               {rolesLabel && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -789,7 +798,7 @@ export function MentorSection({
                 </>
               )}
             </div>
-            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-white">
+            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
               Ask Questions by Voice or Text
             </h1>
           </div>
@@ -799,7 +808,7 @@ export function MentorSection({
               <button
                 type="button"
                 onClick={stopSpeaking}
-                className="px-3.5 py-2 rounded-lg bg-red-500/15 border border-red-500/40 text-xs font-medium text-red-200 hover:bg-red-500/25 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                className="px-3.5 py-2 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-red-700 hover:bg-red-100 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
               >
                 <Square className="w-3.5 h-3.5 fill-current" />
                 Stop Speaking
@@ -814,12 +823,12 @@ export function MentorSection({
               onClick={handleToggleSpeakResponse}
               className={`px-3.5 py-2 rounded-lg border text-xs font-medium flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 ${
                 speakResponseEnabled
-                  ? 'bg-blue-600/20 border-blue-500/60 text-blue-200'
-                  : 'bg-[#12151E] border-white/[0.1] text-slate-300 hover:bg-white/[0.05]'
+                  ? 'bg-blue-50 border-blue-200 text-blue-700'
+                  : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
               }`}
             >
               {speakResponseEnabled ? (
-                <Volume2 className="w-4 h-4 text-blue-400" />
+                <Volume2 className="w-4 h-4 text-blue-600" />
               ) : (
                 <VolumeX className="w-4 h-4 text-slate-400" />
               )}
@@ -830,7 +839,7 @@ export function MentorSection({
               <button
                 type="button"
                 onClick={handleClearChat}
-                className="px-3 py-2 rounded-lg border border-white/[0.09] hover:bg-white/[0.05] text-xs font-medium text-slate-400 hover:text-slate-200 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                className="px-3 py-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-xs font-medium text-slate-600 hover:text-slate-900 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
                 title="Clear conversation"
               >
                 <Trash2 className="w-3.5 h-3.5" />
@@ -845,7 +854,7 @@ export function MentorSection({
           <div
             role="tablist"
             aria-label="Career Mentor Persona Mode"
-            className="inline-flex flex-wrap items-center gap-1 p-1 bg-[#12151E] border border-white/[0.08] rounded-lg self-start"
+            className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg self-start"
           >
             {PERSONA_OPTIONS.map((option) => {
               const active = persona === option.id;
@@ -861,8 +870,8 @@ export function MentorSection({
                   }}
                   className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                     active
-                      ? 'bg-blue-600 text-white'
-                      : 'text-slate-400 hover:text-slate-100'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   {option.label}
@@ -871,21 +880,21 @@ export function MentorSection({
             })}
           </div>
 
-          <p className="text-xs text-slate-400">{activePersonaMeta.tagline}</p>
+          <p className="text-xs text-slate-500">{activePersonaMeta.tagline}</p>
         </div>
       </div>
 
       {/* Chat Thread Surface */}
-      <div className="flex-1 min-h-0 border border-white/[0.08] bg-[#12151E] rounded-xl flex flex-col overflow-hidden">
+      <div className="flex-1 min-h-0 border border-slate-200 bg-white rounded-xl flex flex-col overflow-hidden shadow-xs">
         <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5">
           {messages.length === 0 ? (
             <div className="h-full flex flex-col justify-center max-w-2xl mx-auto py-6 space-y-6">
               <div className="space-y-2">
-                <h2 className="text-lg font-semibold text-white">
+                <h2 className="text-lg font-semibold text-slate-900">
                   {activePersonaMeta.label} is ready
                 </h2>
-                <p className="text-sm text-slate-400 leading-relaxed">
-                  Tap the <span className="text-slate-200 font-medium">microphone button</span> to
+                <p className="text-sm text-slate-600 leading-relaxed">
+                  Tap the <span className="text-slate-900 font-medium">microphone button</span> to
                   speak your question — I will transcribe it, reply in 2–4 crisp spoken sentences,
                   and read it out loud automatically. Or type below anytime.
                 </p>
@@ -899,7 +908,7 @@ export function MentorSection({
                       key={prompt}
                       type="button"
                       onClick={() => void sendMessage(prompt, { voiceMode: false })}
-                      className="p-3.5 rounded-lg border border-white/[0.08] bg-[#0D1017] hover:border-blue-500/40 hover:bg-[#141926] text-left text-xs sm:text-sm text-slate-300 hover:text-white transition-colors leading-relaxed"
+                      className="p-3.5 rounded-lg border border-slate-200 bg-slate-50 hover:border-blue-400 hover:bg-blue-50/50 text-left text-xs sm:text-sm text-slate-700 hover:text-slate-900 transition-colors leading-relaxed"
                     >
                       {prompt}
                     </button>
@@ -921,11 +930,11 @@ export function MentorSection({
                     className={`max-w-[88%] sm:max-w-[78%] rounded-xl px-4 py-3.5 ${
                       isUser
                         ? 'bg-blue-600 text-white'
-                        : 'bg-[#0D1017] border border-white/[0.08] text-slate-200'
+                        : 'bg-slate-50 border border-slate-200 text-slate-800'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-4 mb-1.5 text-[11px] font-mono">
-                      <span className={isUser ? 'text-blue-100' : 'text-slate-400'}>
+                      <span className={isUser ? 'text-blue-100' : 'text-slate-500'}>
                         {isUser
                           ? msg.isVoice
                             ? 'You · Voice'
@@ -940,15 +949,15 @@ export function MentorSection({
                               ? stopSpeaking()
                               : speakText(msg.content, msg.id, msg.persona ?? persona)
                           }
-                          className="inline-flex items-center gap-1 text-slate-400 hover:text-blue-300 transition-colors"
+                          className="inline-flex items-center gap-1 text-slate-500 hover:text-blue-600 transition-colors"
                           aria-label={
                             isThisSpeaking ? 'Stop speaking message' : 'Read message aloud'
                           }
                         >
                           {isThisSpeaking ? (
                             <>
-                              <Square className="w-3 h-3 fill-current text-red-400" />
-                              <span className="text-red-300">Stop Speaking</span>
+                              <Square className="w-3 h-3 fill-current text-red-600" />
+                              <span className="text-red-600">Stop Speaking</span>
                             </>
                           ) : (
                             <>
@@ -961,10 +970,10 @@ export function MentorSection({
                     </div>
 
                     {msg.content ? (
-                      renderFormattedMessage(msg.content)
+                      renderFormattedMessage(msg.content, isUser)
                     ) : (
-                      <div className="flex items-center gap-2 text-xs text-slate-400 py-1">
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-400" />
+                      <div className="flex items-center gap-2 text-xs text-slate-500 py-1">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
                         {isSyncingRoadmap
                           ? 'Updating your Roadmap & Projects tab...'
                           : 'Replying...'}
@@ -972,18 +981,18 @@ export function MentorSection({
                     )}
                   </div>
 
-                  {/* Optional Apply Suggested Changes to Roadmap button (Roadmap stays untouched until clicked) */}
+                  {/* Optional Apply Suggested Changes to Roadmap button */}
                   {!isUser &&
                     analysis &&
                     msg.suggestedRoadmapChange &&
                     !msg.roadmapUpdated && (
-                      <div className="mt-2 max-w-[88%] sm:max-w-[78%] px-3.5 py-2.5 rounded-lg border border-blue-500/30 bg-blue-500/10 flex flex-wrap items-center justify-between gap-3">
+                      <div className="mt-2 max-w-[88%] sm:max-w-[78%] px-3.5 py-2.5 rounded-lg border border-blue-200 bg-blue-50 flex flex-wrap items-center justify-between gap-3">
                         <div className="space-y-0.5 min-w-0">
-                          <div className="text-xs font-semibold text-blue-200 flex items-center gap-1.5">
-                            <Sparkles className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                          <div className="text-xs font-semibold text-blue-800 flex items-center gap-1.5">
+                            <Sparkles className="w-3.5 h-3.5 text-blue-600 shrink-0" />
                             Suggested Plan Tweak (Roadmap unchanged)
                           </div>
-                          <p className="text-xs text-slate-300 leading-snug">
+                          <p className="text-xs text-slate-700 leading-snug">
                             {msg.suggestedRoadmapChange.summary}
                           </p>
                         </div>
@@ -996,7 +1005,7 @@ export function MentorSection({
                               msg.suggestedRoadmapChange!.instruction
                             )
                           }
-                          className="px-3.5 py-1.5 rounded-md bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-xs font-medium text-white flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                          className="px-3.5 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-xs font-medium text-white flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
                         >
                           {applyingSuggestionId === msg.id ? (
                             <>
@@ -1012,19 +1021,19 @@ export function MentorSection({
 
                   {/* Visual Confirmation Badge when Roadmap was explicitly updated */}
                   {!isUser && msg.roadmapUpdated && (
-                    <div className="mt-2 max-w-[88%] sm:max-w-[78%] px-3.5 py-2.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 flex flex-wrap items-center justify-between gap-3">
+                    <div className="mt-2 max-w-[88%] sm:max-w-[78%] px-3.5 py-2.5 rounded-lg border border-emerald-200 bg-emerald-50 flex flex-wrap items-center justify-between gap-3">
                       <div className="space-y-0.5 min-w-0">
-                        <div className="text-xs font-semibold text-emerald-300">
-                          ✅ Roadmap Section Updated!
+                        <div className="text-xs font-semibold text-emerald-800">
+                          Roadmap Section Updated
                         </div>
-                        <p className="text-xs text-slate-300 leading-snug">
+                        <p className="text-xs text-emerald-700 leading-snug">
                           {msg.roadmapUpdated.summary}
                         </p>
                       </div>
                       <button
                         type="button"
                         onClick={onGoToRoadmap}
-                        className="px-3 py-1.5 rounded-md bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-xs font-medium text-emerald-100 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                        className="px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-xs font-medium text-white flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
                       >
                         View Updated Roadmap
                         <ArrowRight className="w-3.5 h-3.5" />
@@ -1040,16 +1049,16 @@ export function MentorSection({
 
         {/* Inline Error or Active Voice Capture Banner */}
         {(error || voiceError || isListening) && (
-          <div className="px-5 py-2.5 border-t border-white/[0.07] bg-[#0E1118] text-xs flex items-center justify-between gap-3">
+          <div className="px-5 py-2.5 border-t border-slate-200 bg-slate-50 text-xs flex items-center justify-between gap-3">
             {isListening ? (
-              <div className="flex items-center gap-2.5 text-blue-300 font-medium">
+              <div className="flex items-center gap-2.5 text-blue-700 font-medium">
                 <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse shrink-0" />
                 <span>
                   Listening — speak your question now; it will send automatically when you pause.
                 </span>
               </div>
             ) : (
-              <div className="text-red-300">{error ?? voiceError}</div>
+              <div className="text-red-600">{error ?? voiceError}</div>
             )}
           </div>
         )}
@@ -1060,7 +1069,7 @@ export function MentorSection({
             e.preventDefault();
             void sendMessage(input, { voiceMode: false });
           }}
-          className="p-3.5 sm:p-4 border-t border-white/[0.08] bg-[#0D1017] flex items-end gap-2.5"
+          className="p-3.5 sm:p-4 border-t border-slate-200 bg-slate-50 flex items-end gap-2.5"
         >
           <button
             type="button"
@@ -1075,8 +1084,8 @@ export function MentorSection({
             }
             className={`h-11 px-3.5 rounded-lg border flex items-center justify-center gap-2 shrink-0 transition-colors text-xs font-medium ${
               isListening
-                ? 'bg-red-500/20 border-red-500/60 text-red-200 hover:bg-red-500/30'
-                : 'bg-[#12151E] border-white/[0.12] text-slate-200 hover:text-white hover:border-blue-500/50'
+                ? 'bg-red-50 border-red-300 text-red-700 hover:bg-red-100'
+                : 'bg-white border-slate-300 text-slate-700 hover:text-slate-900 hover:border-blue-500'
             }`}
           >
             {isListening ? (
@@ -1086,7 +1095,7 @@ export function MentorSection({
               </>
             ) : (
               <>
-                <Mic className="w-4 h-4 text-blue-400" />
+                <Mic className="w-4 h-4 text-blue-600" />
                 <span className="hidden sm:inline">Talk</span>
               </>
             )}
@@ -1111,14 +1120,14 @@ export function MentorSection({
                 ? 'Listening... speak naturally'
                 : `Ask ${activePersonaMeta.label}...`
             }
-            className="flex-1 min-h-[44px] max-h-32 px-3.5 py-2.5 bg-[#12151E] border border-white/[0.1] rounded-lg text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500/60 resize-none leading-relaxed"
+            className="flex-1 min-h-[44px] max-h-32 px-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/15 focus:border-blue-600 resize-none leading-relaxed"
           />
 
           <button
             type="submit"
             disabled={isSending || isListening || !input.trim()}
             aria-label="Send message"
-            className="h-11 px-4 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:pointer-events-none text-sm font-medium text-white flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
+            className="h-11 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:pointer-events-none text-sm font-medium text-white flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
           >
             {isSending ? (
               <Loader2 className="w-4 h-4 animate-spin" />

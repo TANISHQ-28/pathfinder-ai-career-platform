@@ -1,10 +1,33 @@
 import 'dotenv/config';
 import express from 'express';
+import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { type FunctionDeclaration, GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
+import {
+  clearUserMessages,
+  deleteSessionByToken,
+  getUserWorkspace,
+  loginEmailUser,
+  registerEmailUser,
+  replaceUserMessages,
+  saveUserAnalysis,
+  saveUserProfile,
+  updateUserBanner,
+  updateUserCompletedIds,
+  type UpdateBannerState,
+} from './src/db/repository.ts';
+import {
+  logActivity,
+  recordProgressSnapshot,
+  syncDiagnosisProjectsToWorkspace,
+  syncSkillsFromNames,
+} from './src/db/platformRepository.ts';
+import { registerPlatformRoutes } from './src/routes/platformRoutes.ts';
 import type {
   CareerAnalysis,
+  ChatMessage,
   DiagnosticProfile,
   MentorPersona,
   PortfolioProject,
@@ -24,6 +47,182 @@ app.use(express.json({ limit: '15mb' }));
 // Prevent /favicon.ico 404 console errors
 app.get('/favicon.ico', (_req, res) => {
   res.status(204).end();
+});
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// ─── Auth Routes (Email/Password in PostgreSQL + Google via Firebase Auth) ───
+app.post('/api/auth/signup', async (req, res) => {
+  try {
+    const { fullName, email, password } = req.body as {
+      fullName?: string;
+      email?: string;
+      password?: string;
+    };
+
+    const cleanName = typeof fullName === 'string' ? fullName.trim() : '';
+    const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    const cleanPassword = typeof password === 'string' ? password : '';
+
+    if (cleanName.length < 2 || cleanName.length > 80) {
+      res.status(400).json({ error: 'Please enter your full name (2–80 characters).' });
+      return;
+    }
+    if (!EMAIL_PATTERN.test(cleanEmail) || cleanEmail.length > 160) {
+      res.status(400).json({ error: 'Please enter a valid email address.' });
+      return;
+    }
+    if (cleanPassword.length < 8 || cleanPassword.length > 128) {
+      res.status(400).json({ error: 'Password must be at least 8 characters long.' });
+      return;
+    }
+
+    const { user, token } = await registerEmailUser(cleanName, cleanEmail, cleanPassword);
+    res.status(201).json({
+      user: {
+        id: user.id,
+        uid: user.uid,
+        email: user.email,
+        fullName: user.fullName,
+        authProvider: user.authProvider,
+      },
+      token,
+    });
+  } catch (err) {
+    console.error('[/api/auth/signup] Error:', err);
+    const { status, message } = formatApiError(err);
+    res.status(status).json({ error: message });
+  }
+});
+
+app.post('/api/auth/login', async (req, res) => {
+  try {
+    const { email, password } = req.body as {
+      email?: string;
+      password?: string;
+    };
+
+    const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    const cleanPassword = typeof password === 'string' ? password : '';
+
+    if (!EMAIL_PATTERN.test(cleanEmail) || !cleanPassword) {
+      res.status(400).json({ error: 'Please enter both your email and password.' });
+      return;
+    }
+
+    const { user, token } = await loginEmailUser(cleanEmail, cleanPassword);
+    res.json({
+      user: {
+        id: user.id,
+        uid: user.uid,
+        email: user.email,
+        fullName: user.fullName,
+        authProvider: user.authProvider,
+      },
+      token,
+    });
+  } catch (err) {
+    console.error('[/api/auth/login] Error:', err);
+    const { status, message } = formatApiError(err);
+    res.status(status).json({ error: message });
+  }
+});
+
+app.post('/api/auth/logout', async (req, res) => {
+  try {
+    const authHeader = req.headers.authorization;
+    if (authHeader?.startsWith('Bearer ')) {
+      const token = authHeader.slice('Bearer '.length).trim();
+      if (token) {
+        await deleteSessionByToken(token);
+      }
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[/api/auth/logout] Error:', err);
+    res.json({ ok: true });
+  }
+});
+
+app.get('/api/auth/me', requireAuth, (req: AuthRequest, res) => {
+  const user = req.authUser!;
+  res.json({
+    user: {
+      id: user.id,
+      uid: user.uid,
+      email: user.email,
+      fullName: user.fullName,
+      authProvider: user.authProvider,
+    },
+  });
+});
+
+// ─── SQL Workspace Persistence Routes ───
+app.get('/api/workspace', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const workspace = await getUserWorkspace(req.authUser!.id);
+    res.json(workspace);
+  } catch (err) {
+    console.error('[/api/workspace] Error:', err);
+    const { status, message } = formatApiError(err);
+    res.status(status).json({ error: message });
+  }
+});
+
+app.put('/api/workspace/progress', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const completedIds = req.body?.completedIds;
+    if (!Array.isArray(completedIds) || !completedIds.every((id) => typeof id === 'string')) {
+      res.status(400).json({ error: 'Invalid completedIds array.' });
+      return;
+    }
+    await updateUserCompletedIds(req.authUser!.id, completedIds.slice(0, 500));
+    void recordProgressSnapshot(req.authUser!.id);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[/api/workspace/progress] Error:', err);
+    const { status, message } = formatApiError(err);
+    res.status(status).json({ error: message });
+  }
+});
+
+app.put('/api/workspace/banner', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const banner = req.body?.banner as UpdateBannerState | null | undefined;
+    await updateUserBanner(req.authUser!.id, banner ?? null);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[/api/workspace/banner] Error:', err);
+    const { status, message } = formatApiError(err);
+    res.status(status).json({ error: message });
+  }
+});
+
+app.put('/api/workspace/messages', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const messages = req.body?.messages as ChatMessage[] | undefined;
+    if (!Array.isArray(messages)) {
+      res.status(400).json({ error: 'Messages array is required.' });
+      return;
+    }
+    await replaceUserMessages(req.authUser!.id, messages);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[/api/workspace/messages] Error:', err);
+    const { status, message } = formatApiError(err);
+    res.status(status).json({ error: message });
+  }
+});
+
+app.delete('/api/workspace/messages', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    await clearUserMessages(req.authUser!.id);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[/api/workspace/messages DELETE] Error:', err);
+    const { status, message } = formatApiError(err);
+    res.status(status).json({ error: message });
+  }
 });
 
 function getGeminiClient(): GoogleGenAI {
@@ -342,7 +541,7 @@ const ALLOWED_UPLOAD_MIME_TYPES = new Set([
   'image/webp',
 ]);
 
-app.post('/api/extract-resume', async (req, res) => {
+app.post('/api/extract-resume', requireAuth, async (req: AuthRequest, res) => {
   try {
     const { fileName, mimeType, base64Data, textContent } = req.body as {
       fileName?: string;
@@ -420,7 +619,7 @@ app.post('/api/extract-resume', async (req, res) => {
   }
 });
 
-app.post('/api/analyze', async (req, res) => {
+app.post('/api/analyze', requireAuth, async (req: AuthRequest, res) => {
   try {
     const profile = req.body?.profile as DiagnosticProfile | undefined;
     if (!profile) {
@@ -488,6 +687,27 @@ WRITING STYLE & QUALITY RULES:
       ...parsed,
       generatedAt: new Date().toISOString(),
     };
+
+    const userId = req.authUser!.id;
+    await saveUserProfile(userId, profile);
+    await saveUserAnalysis(userId, analysis, [], null);
+    await syncSkillsFromNames(
+      userId,
+      [
+        ...(analysis.skills?.existing?.map((s) => s.name) ?? []),
+        ...(profile.uploadedResume?.extractedSkills ?? []),
+      ],
+      60,
+      profile.uploadedResume?.extractedSkills?.length ? 'resume' : 'self'
+    );
+    await syncDiagnosisProjectsToWorkspace(userId, analysis);
+    await logActivity(
+      userId,
+      'diagnosis',
+      'Generated career diagnosis & roadmap',
+      `Target: ${rolesJoined}`
+    );
+    await recordProgressSnapshot(userId);
 
     res.json({ analysis });
   } catch (err) {
@@ -732,7 +952,7 @@ STRICT UPDATE RULES:
   };
 }
 
-app.post('/api/roadmap/customize', async (req, res) => {
+app.post('/api/roadmap/customize', requireAuth, async (req: AuthRequest, res) => {
   try {
     const { instruction, profile, analysis, completedTaskIds } = req.body as {
       instruction?: string;
@@ -759,6 +979,27 @@ app.post('/api/roadmap/customize', async (req, res) => {
       instruction.trim()
     );
 
+    const validIds = new Set<string>();
+    for (const week of updated.roadmap) {
+      for (const task of week.tasks) validIds.add(task.id);
+    }
+    for (const proj of updated.projects) {
+      for (const ms of proj.milestones) validIds.add(ms.id);
+    }
+    const nextCompleted = (completedTaskIds ?? []).filter((id) => validIds.has(id));
+    const updatedAnalysis: CareerAnalysis = {
+      ...analysis,
+      roadmap: updated.roadmap,
+      projects: updated.projects,
+      generatedAt: new Date().toISOString(),
+    };
+    const bannerSource = req.body?.source === 'mentor' ? 'mentor' : 'roadmap';
+    await saveUserAnalysis(req.authUser!.id, updatedAnalysis, nextCompleted, {
+      summary: updated.changeSummary,
+      source: bannerSource,
+      unseen: bannerSource === 'mentor',
+    });
+
     res.json({
       changeSummary: updated.changeSummary,
       roadmap: updated.roadmap,
@@ -771,7 +1012,7 @@ app.post('/api/roadmap/customize', async (req, res) => {
   }
 });
 
-app.post('/api/mentor/chat', async (req, res) => {
+app.post('/api/mentor/chat', requireAuth, async (req: AuthRequest, res) => {
   try {
     const { messages, profile, analysis, completedTaskIds, persona, voiceMode } = req.body as {
       messages?: { role: 'user' | 'assistant'; content: string }[];
@@ -928,6 +1169,26 @@ ${formatRule}`;
         res.write(`data: ${JSON.stringify({ text: replyText })}\n\n`);
       }
 
+      const validIds = new Set<string>();
+      for (const week of updated.roadmap) {
+        for (const task of week.tasks) validIds.add(task.id);
+      }
+      for (const proj of updated.projects) {
+        for (const ms of proj.milestones) validIds.add(ms.id);
+      }
+      const nextCompleted = (completedTaskIds ?? []).filter((id) => validIds.has(id));
+      const updatedAnalysis: CareerAnalysis = {
+        ...analysis,
+        roadmap: updated.roadmap,
+        projects: updated.projects,
+        generatedAt: new Date().toISOString(),
+      };
+      await saveUserAnalysis(req.authUser!.id, updatedAnalysis, nextCompleted, {
+        summary: finalSummary,
+        source: 'mentor',
+        unseen: true,
+      });
+
       res.write(
         `data: ${JSON.stringify({
           roadmapUpdate: {
@@ -989,11 +1250,21 @@ ${formatRule}`;
   }
 });
 
+registerPlatformRoutes(app, { getGeminiClient, withRetry, formatApiError });
+
 async function startServer() {
+  const httpServer = http.createServer(app);
+  const isHmrDisabled = process.env.DISABLE_HMR === 'true';
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: !isHmrDisabled,
+        ws: isHmrDisabled ? false : { server: httpServer },
+        watch: isHmrDisabled ? null : {},
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -1005,7 +1276,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`PathFinder AI server running on http://0.0.0.0:${PORT}`);
   });
 }
