@@ -17,7 +17,12 @@ import {
   X,
 } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
-import { apiFetch, buildApiUrl, getInMemoryAuthToken, setInMemoryAuthToken } from './lib/api';
+import {
+  SESSION_EXPIRED_MESSAGE,
+  signOutWithSupabase,
+  subscribeToAuthSession,
+} from './lib/auth';
+import { apiFetch, buildApiUrl, setAuthExpiredHandler } from './lib/api';
 import { AuthScreen } from './components/AuthScreen';
 import { BrandMark } from './components/BrandMark';
 import { LandingPage, type ThemeMode } from './components/LandingPage';
@@ -153,7 +158,10 @@ const NAV_GROUPS = ['Overview', 'Diagnostic & Plan', 'Practice & Build', 'Coach 
 export default function App() {
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authChecking, setAuthChecking] = useState(true);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [unauthView, setUnauthView] = useState<'landing' | 'login' | 'signup'>('landing');
+  const authUserRef = useRef<AuthUser | null>(null);
+  authUserRef.current = authUser;
   const [themeMode, setThemeMode] = useState<ThemeMode>('light');
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
@@ -231,62 +239,73 @@ export default function App() {
   }, []);
 
   // Restore Supabase Auth session cleanly on page load & react to token refresh / sign-out.
-  // Firebase Google Sign-In remains inactive on disk until migrated to Supabase OAuth.
+  // Uses a single onAuthStateChange listener with sequence-guarded /api/auth/me sync.
   useEffect(() => {
-    let active = true;
-
-    const syncSupabaseSession = async (accessToken: string | null) => {
-      if (getInMemoryAuthToken()) {
-        if (active) setAuthChecking(false);
-        return;
-      }
-      if (!accessToken) {
-        if (active) {
-          setAuthUser(null);
-          setAuthChecking(false);
-        }
-        return;
-      }
-      try {
-        const res = await fetch(buildApiUrl('/api/auth/me'), {
-          headers: { Authorization: `Bearer ${accessToken}` },
-        });
-        if (!active) return;
-        if (res.ok) {
-          const data = await res.json();
-          setAuthUser(data.user as AuthUser);
-        } else {
-          setAuthUser(null);
-        }
-      } catch {
-        if (active) setAuthUser(null);
-      } finally {
-        if (active) setAuthChecking(false);
-      }
-    };
-
     if (!isSupabaseConfigured || !supabase) {
       setAuthChecking(false);
       return;
     }
 
-    void supabase.auth.getSession().then(({ data }) => {
-      void syncSupabaseSession(data.session?.access_token ?? null);
-    });
-
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
-      void syncSupabaseSession(session?.access_token ?? null);
+    const unsubscribe = subscribeToAuthSession(supabase, {
+      fetchAppUser: async (accessToken, signal) => {
+        const res = await fetch(buildApiUrl('/api/auth/me'), {
+          headers: { Authorization: `Bearer ${accessToken}` },
+          signal,
+        });
+        if (!res.ok) return null;
+        const data = await res.json().catch(() => ({}));
+        return data?.user ? (data.user as AuthUser) : null;
+      },
+      getCurrentUser: () => authUserRef.current,
+      onResolvedUser: (user) => {
+        setAuthNotice(null);
+        setAuthUser((prev) =>
+          prev &&
+          prev.id === user.id &&
+          prev.authUserId === user.authUserId &&
+          prev.email === user.email &&
+          prev.fullName === user.fullName &&
+          prev.authProvider === user.authProvider
+            ? prev
+            : user
+        );
+      },
+      onCleared: () => {
+        setAuthUser(null);
+      },
+      onCheckingDone: () => {
+        setAuthChecking(false);
+      },
     });
 
     return () => {
-      active = false;
-      listener.subscription.unsubscribe();
+      unsubscribe();
     };
   }, []);
 
-  // Load SQL workspace whenever user logs in
+  // Redirect back to login with a clear notice when a protected API call hits an
+  // expired/invalid session that cannot be refreshed.
   useEffect(() => {
-    if (authUser) {
+    setAuthExpiredHandler(() => {
+      if (!authUserRef.current) return;
+      if (isSupabaseConfigured && supabase) {
+        void signOutWithSupabase(supabase);
+      }
+      setAuthUser(null);
+      setAuthNotice(SESSION_EXPIRED_MESSAGE);
+      setUnauthView('login');
+      setMobileMenuOpen(false);
+    });
+    return () => {
+      setAuthExpiredHandler(null);
+    };
+  }, []);
+
+  const authUserId = authUser?.id ?? null;
+
+  // Load SQL workspace whenever the authenticated user ID changes
+  useEffect(() => {
+    if (authUserId !== null) {
       void loadWorkspace();
     } else {
       setProfile(null);
@@ -298,7 +317,7 @@ export default function App() {
       setAssessmentPreset(null);
       setActiveSection('onboarding');
     }
-  }, [authUser, loadWorkspace]);
+  }, [authUserId, loadWorkspace]);
 
   // Persist completed chat messages back to PostgreSQL when a turn settles
   useEffect(() => {
@@ -325,15 +344,10 @@ export default function App() {
   }, [authUser, messages, workspaceLoading]);
 
   const handleSignOut = async () => {
-    try {
-      await apiFetch('/api/auth/logout', { method: 'POST' });
-    } catch {
-      // Ignore logout network edge case
-    }
-    setInMemoryAuthToken(null);
     if (isSupabaseConfigured && supabase) {
-      await supabase.auth.signOut().catch(() => {});
+      await signOutWithSupabase(supabase);
     }
+    setAuthNotice(null);
     setAuthUser(null);
     setUnauthView('landing');
     setMobileMenuOpen(false);
@@ -674,10 +688,24 @@ export default function App() {
     return (
       <AuthScreen
         initialMode={unauthView}
-        onBack={() => setUnauthView('landing')}
+        authNotice={authNotice}
+        onBack={() => {
+          setAuthNotice(null);
+          setUnauthView('landing');
+        }}
         onAuthenticated={(user) => {
+          setAuthNotice(null);
           setThemeMode('light');
-          setAuthUser(user);
+          setAuthUser((prev) =>
+            prev &&
+            prev.id === user.id &&
+            prev.authUserId === user.authUserId &&
+            prev.email === user.email &&
+            prev.fullName === user.fullName &&
+            prev.authProvider === user.authProvider
+              ? prev
+              : user
+          );
         }}
       />
     );
