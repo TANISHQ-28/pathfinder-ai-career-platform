@@ -12,8 +12,18 @@ import {
   MessageSquare,
   User,
 } from 'lucide-react';
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
-import { buildApiUrl, setInMemoryAuthToken } from '../lib/api';
+import {
+  isSupabaseConfigured,
+  supabase,
+  SUPABASE_AUTH_CONFIG_ERROR,
+} from '../lib/supabase';
+import {
+  formatAuthError,
+  signInWithSupabase,
+  signOutWithSupabase,
+  signUpWithSupabase,
+} from '../lib/auth';
+import { buildApiUrl } from '../lib/api';
 import { BrandMark } from './BrandMark';
 import type { AuthUser } from '../types';
 
@@ -23,12 +33,14 @@ interface AuthScreenProps {
   onAuthenticated: (user: AuthUser) => void;
   initialMode?: AuthMode;
   onBack?: () => void;
+  authNotice?: string | null;
 }
 
 export function AuthScreen({
   onAuthenticated,
   initialMode = 'login',
   onBack,
+  authNotice = null,
 }: AuthScreenProps) {
   const [mode, setMode] = useState<AuthMode>(initialMode);
   useEffect(() => {
@@ -40,8 +52,14 @@ export function AuthScreen({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(
+    isSupabaseConfigured && supabase ? null : SUPABASE_AUTH_CONFIG_ERROR
+  );
+  const [notice, setNotice] = useState<string | null>(authNotice);
+
+  useEffect(() => {
+    setNotice(authNotice);
+  }, [authNotice]);
 
   const switchMode = (nextMode: AuthMode) => {
     setMode(nextMode);
@@ -91,82 +109,60 @@ export function AuthScreen({
 
     setSubmitting(true);
     try {
-      // Primary: Supabase Auth (email/password)
-      if (isSupabaseConfigured && supabase) {
-        if (mode === 'signup') {
-          const { data, error: signUpError } = await supabase.auth.signUp({
-            email: cleanEmail,
-            password,
-            options: {
-              data: { full_name: fullName.trim() },
-              emailRedirectTo: window.location.origin,
-            },
-          });
-          if (signUpError) {
-            throw new Error(signUpError.message);
-          }
-          // Handles production email-confirmation enabled seamlessly:
-          // Supabase returns user without a session until the email link is clicked.
-          if (data.user && !data.session) {
-            setNotice(
-              'Account created! Please check your email and click the confirmation link before logging in.'
-            );
-            setPassword('');
-            setConfirmPassword('');
-            setMode('login');
-            return;
-          }
-          if (!data.session?.access_token) {
-            throw new Error('Unexpected signup response from Supabase Auth.');
-          }
-          setInMemoryAuthToken(null);
-          const user = await fetchAppUser(data.session.access_token);
-          onAuthenticated(user);
-          return;
-        }
+      if (!isSupabaseConfigured || !supabase) {
+        setError(SUPABASE_AUTH_CONFIG_ERROR);
+        return;
+      }
 
-        const { data, error: signInError } = await supabase.auth.signInWithPassword({
+      if (mode === 'signup') {
+        const result = await signUpWithSupabase(supabase, {
+          fullName: fullName.trim(),
           email: cleanEmail,
           password,
+          emailRedirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
         });
-        if (signInError) {
-          throw new Error(signInError.message);
+        if (result.status === 'error') {
+          setError(result.message);
+          return;
         }
-        if (!data.session?.access_token) {
-          throw new Error('Could not establish a session. Please verify your email and try again.');
+        // Handles production email-confirmation enabled seamlessly:
+        // Supabase returns user without a session until the email link is clicked.
+        if (result.status === 'confirmation_required') {
+          setNotice(result.message);
+          setPassword('');
+          setConfirmPassword('');
+          setMode('login');
+          return;
         }
-        setInMemoryAuthToken(null);
-        const user = await fetchAppUser(data.session.access_token);
+        let user: AuthUser;
+        try {
+          user = await fetchAppUser(result.accessToken);
+        } catch (profileErr) {
+          await signOutWithSupabase(supabase);
+          throw profileErr;
+        }
         onAuthenticated(user);
         return;
       }
 
-      // Legacy fallback only when VITE_SUPABASE_URL / VITE_SUPABASE_PUBLISHABLE_KEY are unset
-      const endpoint = mode === 'signup' ? '/api/auth/signup' : '/api/auth/login';
-      const body =
-        mode === 'signup'
-          ? { fullName: fullName.trim(), email: cleanEmail, password }
-          : { email: cleanEmail, password };
-
-      const response = await fetch(buildApiUrl(endpoint), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+      const result = await signInWithSupabase(supabase, {
+        email: cleanEmail,
+        password,
       });
-
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(data.error || `Authentication failed (${response.status}).`);
+      if (result.status === 'error') {
+        setError(result.message);
+        return;
       }
-
-      if (!data.token || !data.user) {
-        throw new Error('Unexpected authentication response.');
+      let user: AuthUser;
+      try {
+        user = await fetchAppUser(result.accessToken);
+      } catch (profileErr) {
+        await signOutWithSupabase(supabase);
+        throw profileErr;
       }
-
-      setInMemoryAuthToken(data.token as string);
-      onAuthenticated(data.user as AuthUser);
+      onAuthenticated(user);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to sign in. Please try again.');
+      setError(formatAuthError(err, 'Unable to sign in. Please try again.'));
     } finally {
       setSubmitting(false);
     }
